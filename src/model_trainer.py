@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.feature_selection import SelectFromModel
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     accuracy_score,
@@ -16,6 +17,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_predict
+from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import Pipeline
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
@@ -28,26 +30,22 @@ from src.data_pipeline import (
 
 def build_model_specs(random_state: int = 42) -> dict:
     return {
-        "logistic_regression": (
-            "Basic",
-            LogisticRegression(
-                solver="saga",
-                max_iter=3000,
-                class_weight="balanced",
-                random_state=random_state,
-            ),
-        ),
         "decision_tree": (
             "Basic",
             DecisionTreeClassifier(
-                max_depth=4,
-                min_samples_leaf=10,
+                criterion="entropy",
+                max_depth=3,
+                min_samples_leaf=15,
                 class_weight="balanced",
                 random_state=random_state,
             ),
         ),
+        "gaussian_nb": (
+            "Basic",
+            GaussianNB(),
+        ),
         "svm_rbf": (
-            "Extended",
+            "Basic",
             CalibratedClassifierCV(
                 SVC(
                     kernel="rbf",
@@ -60,12 +58,22 @@ def build_model_specs(random_state: int = 42) -> dict:
                 ensemble=False,
             ),
         ),
+        "logistic_regression": (
+            "Extended",
+            LogisticRegression(
+                solver="saga",
+                max_iter=3000,
+                tol=1e-3,
+                class_weight="balanced",
+                random_state=random_state,
+            ),
+        ),
         "random_forest": (
             "Extended",
             RandomForestClassifier(
                 n_estimators=200,
                 max_depth=6,
-                min_samples_leaf=5,
+                min_samples_leaf=10,
                 class_weight="balanced",
                 random_state=random_state,
                 n_jobs=1,
@@ -76,23 +84,42 @@ def build_model_specs(random_state: int = 42) -> dict:
 
 def build_param_grids() -> dict:
     return {
-        "logistic_regression": {
-            "classifier__C": [0.03, 0.05, 0.1, 0.3, 1.0],
-            "classifier__l1_ratio": [0.0, 0.5, 1.0],
-        },
         "decision_tree": {
+            "classifier__criterion": ["entropy", "gini"],
             "classifier__max_depth": [2, 3, 4],
             "classifier__min_samples_leaf": [10, 15, 25],
+        },
+        "gaussian_nb": {
+            "classifier__var_smoothing": [1e-9, 1e-6, 1e-4, 1e-2, 1e-1, 0.5],
         },
         "svm_rbf": {
             "classifier__estimator__C": [0.3, 1.0, 3.0],
             "classifier__estimator__gamma": ["scale", 0.01, 0.03],
+        },
+        "logistic_regression": {
+            "classifier__C": [0.03, 0.05, 0.1, 0.3, 1.0],
+            "classifier__l1_ratio": [0.0, 0.5, 1.0],
         },
         "random_forest": {
             "classifier__max_depth": [3, 4, 6],
             "classifier__min_samples_leaf": [5, 10, 15],
         },
     }
+
+
+def create_l1_feature_selector(random_state: int = 42, max_features: int = 18) -> SelectFromModel:
+    return SelectFromModel(
+        LogisticRegression(
+            solver="saga",
+            max_iter=3000,
+            tol=1e-3,
+            C=0.1,
+            l1_ratio=1.0,
+            class_weight="balanced",
+            random_state=random_state,
+        ),
+        max_features=max_features,
+    )
 
 
 def find_optimal_f1_threshold(y_true: pd.Series, y_prob: np.ndarray) -> tuple[float, float]:
@@ -137,12 +164,12 @@ def train_all_pipelines(
     for set_name, prep_factory in feature_sets.items():
         for model_name, (tier, estimator) in specs.items():
             t0 = time.perf_counter()
-            base_pipeline = Pipeline(
-                steps=[
-                    ("preprocessor", prep_factory()),
-                    ("classifier", estimator),
-                ]
-            )
+            steps = [("preprocessor", prep_factory())]
+            if set_name == "engineered":
+                steps.append(("selector", create_l1_feature_selector(random_state=random_state)))
+            steps.append(("classifier", estimator))
+            base_pipeline = Pipeline(steps=steps)
+
             search = GridSearchCV(
                 estimator=base_pipeline,
                 param_grid=param_grids[model_name],
@@ -171,7 +198,7 @@ def train_all_pipelines(
             train_auc = float(roc_auc_score(y_train, train_prob))
 
             elapsed = time.perf_counter() - t0
-            n_transformed = best_pipeline.named_steps["preprocessor"].transform(X_train.iloc[:2]).shape[1]
+            n_transformed = best_pipeline[:-1].transform(X_train.iloc[:2]).shape[1]
             save_path = model_dir / f"{set_name}_{model_name}.joblib"
             joblib.dump(best_pipeline, save_path)
 
@@ -213,3 +240,62 @@ def train_all_pipelines(
 
             records.append(record)
     return pd.DataFrame(records)
+
+
+def run_no_ngs_ablation(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    random_state: int = 42,
+    cv_splits: int = 5,
+) -> pd.DataFrame:
+    cv = StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=random_state)
+    param_grid = {
+        "classifier__C": [0.03, 0.05, 0.1, 0.3, 1.0],
+        "classifier__l1_ratio": [0.0, 0.5, 1.0],
+    }
+    configs = [
+        ("baseline_no_ngs", create_baseline_preprocessor(include_ngs=False), False),
+        ("engineered_no_ngs", create_engineered_preprocessor(include_ngs=False), True),
+    ]
+    rows = []
+    for name, prep, use_selector in configs:
+        steps = [("preprocessor", prep)]
+        if use_selector:
+            steps.append(("selector", create_l1_feature_selector(random_state=random_state)))
+        steps.append(
+            (
+                "classifier",
+                LogisticRegression(
+                    solver="saga",
+                    max_iter=3000,
+                    tol=1e-3,
+                    class_weight="balanced",
+                    random_state=random_state,
+                ),
+            )
+        )
+        search = GridSearchCV(
+            estimator=Pipeline(steps=steps),
+            param_grid=param_grid,
+            cv=cv,
+            scoring="roc_auc",
+            n_jobs=1,
+            refit=True,
+        )
+        search.fit(X_train, y_train)
+        best = search.best_estimator_
+        val_auc = float(search.best_score_)
+        test_auc = float(roc_auc_score(y_test, best.predict_proba(X_test)[:, 1]))
+        n_feat = best[:-1].transform(X_train.iloc[:2]).shape[1]
+        rows.append(
+            {
+                "ablation_set": name,
+                "selected_features": int(n_feat),
+                "Val_AUC": round(val_auc, 4),
+                "Test_AUC": round(test_auc, 4),
+                "best_params": format_best_params(search.best_params_),
+            }
+        )
+    return pd.DataFrame(rows)

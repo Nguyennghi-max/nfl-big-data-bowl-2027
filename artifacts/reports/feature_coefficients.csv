@@ -1,0 +1,6 @@
+feature,coefficient,abs_coefficient,direction
+ngs_final_score,0.6192,0.6192,Positive (+)
+ngs_college_production_score,0.3647,0.3647,Positive (+)
+age_at_combine,-0.1542,0.1542,Negative (-)
+z_combine_weight,0.1266,0.1266,Positive (+)
+z_forty_explosive_acc_1s,0.0438,0.0438,Positive (+)

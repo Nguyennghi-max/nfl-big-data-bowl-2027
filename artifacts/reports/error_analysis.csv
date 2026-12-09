@@ -1,0 +1,32 @@
+nfl_id,display_name,combine_position,draft_year,career_games_started,starts_per_season,ngs_final_score,y_true,y_prob,y_pred,outcome,error_margin
+58303,Caleb Rogers,OL,2025,6,6.0,63.0,1,0.1762,0,FN,0.8238
+55930,Tyler Steen,OL,2023,20,6.67,68.0,1,0.2818,0,FN,0.7182
+58311,Craig Woodson,DB,2025,15,15.0,68.0,1,0.2954,0,FN,0.7046
+55984,Chamarri Conner,DB,2023,33,11.0,66.0,1,0.3261,0,FN,0.6739
+55971,Blake Freeland,OL,2023,9,3.0,81.0,0,0.7985,1,FP,0.7985
+55916,Cam Smith,DB,2023,0,0.0,81.0,0,0.7472,1,FP,0.7472
+55877,Lukas Van Ness,DL,2023,2,0.67,80.0,0,0.7362,1,FP,0.7362
+58284,Jaylin Noel,WR,2025,3,3.0,80.0,0,0.6683,1,FP,0.6683
+58282,Princely Umanmielen,DL,2025,0,0.0,76.0,0,0.6599,1,FP,0.6599
+58290,Nohl Williams,DB,2025,5,5.0,74.0,0,0.6502,1,FP,0.6502
+58270,Darius Alexander,DL,2025,2,2.0,79.0,0,0.6433,1,FP,0.6433
+58898,Clay Webb,OL,2025,0,0.0,75.0,0,0.6306,1,FP,0.6306
+58968,Xavier Restrepo,WR,2025,0,0.0,72.0,0,0.5837,1,FP,0.5837
+55931,Sydney Brown,DB,2023,9,3.0,74.0,0,0.5704,1,FP,0.5704
+55991,Isaiah McGuire,DL,2023,12,4.0,71.0,0,0.5564,1,FP,0.5564
+57256,Jacob Cowing,WR,2024,0,0.0,74.0,0,0.5522,1,FP,0.5522
+58514,Elijhah Badger,WR,2025,0,0.0,75.0,0,0.5298,1,FP,0.5298
+58515,Jake Briningstool,TE,2025,0,0.0,70.0,0,0.4882,1,FP,0.4882
+58296,Emery Jones,OL,2025,0,0.0,73.0,0,0.4839,1,FP,0.4839
+56059,Keondre Coburn,DL,2023,1,0.33,69.0,0,0.4797,1,FP,0.4797
+56232,Bryce Ford-Wheaton,WR,2023,0,0.0,73.0,0,0.457,1,FP,0.457
+58351,Bradyn Swinson,DL,2025,0,0.0,70.0,0,0.4553,1,FP,0.4553
+56021,Jordan McFadden,OL,2023,2,0.67,69.0,0,0.4463,1,FP,0.4463
+56040,Davis Allen,TE,2023,11,3.67,,0,0.445,1,FP,0.445
+59004,Isaiah Neyor,WR,2025,0,0.0,74.0,0,0.4434,1,FP,0.4434
+57225,Dadrion Taylor-Demerson,DB,2024,6,3.0,70.0,0,0.4348,1,FP,0.4348
+58449,Dominic Lovett,WR,2025,0,0.0,72.0,0,0.4313,1,FP,0.4313
+58353,Ty Hamilton,DL,2025,0,0.0,70.0,0,0.4294,1,FP,0.4294
+58992,Cobee Bryant,DB,2025,1,1.0,70.0,0,0.4272,1,FP,0.4272
+58734,Andrew Armstrong,WR,2025,0,0.0,70.0,0,0.4153,1,FP,0.4153
+56183,Emil Ekiyor,OL,2023,0,0.0,72.0,0,0.4147,1,FP,0.4147

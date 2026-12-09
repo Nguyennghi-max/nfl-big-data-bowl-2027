@@ -11,6 +11,9 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from src.tracking_extractor import get_or_extract_tracking_features
 
 
+TARGET_STARTS_PER_SEASON_THRESHOLD = 6.0
+REFERENCE_SEASON_YEAR = 2026
+
 POWER_CONFERENCES = {
     "Southeastern Conference",
     "Big Ten Conference",
@@ -19,7 +22,7 @@ POWER_CONFERENCES = {
     "Pacific Twelve Conference",
 }
 
-RAW_COMBINE_COLS = [
+RAW_PHYSICAL_COMBINE_COLS = [
     "combine_height",
     "combine_weight",
     "hand_size",
@@ -32,10 +35,15 @@ RAW_COMBINE_COLS = [
     "three_cone",
     "short_shuttle",
     "bench_reps",
+]
+
+NGS_SCORE_COLS = [
     "ngs_athleticism_score",
     "ngs_college_production_score",
     "ngs_final_score",
 ]
+
+RAW_COMBINE_COLS = RAW_PHYSICAL_COMBINE_COLS + NGS_SCORE_COLS
 
 TIMED_DRILL_COLS = [
     "ten_yd_split",
@@ -86,7 +94,23 @@ CONTEXT_COLS = [
     "miss_bench_reps",
 ]
 
-ENGINEERED_ZSCORE_COLS = RAW_COMBINE_COLS + DERIVED_BIO_COLS + PHYSICS_COLS
+FORBIDDEN_LEAKAGE_COLS = {
+    "draft_round",
+    "draft_pick_within_round",
+    "draft_overall_pick",
+    "career_offensive_snaps",
+    "career_defensive_snaps",
+    "career_special_teams_snaps",
+    "career_games_active",
+    "career_games_started",
+    "ap_all_pro_1st_team",
+    "ap_all_pro_2nd_team",
+    "pro_bowl_original_ballot",
+    "starts_per_season",
+    "is_starter",
+}
+
+ENGINEERED_ZSCORE_COLS = RAW_PHYSICAL_COMBINE_COLS + DERIVED_BIO_COLS + PHYSICS_COLS
 
 
 class PositionZScoreTransformer(BaseEstimator, TransformerMixin):
@@ -163,7 +187,9 @@ def build_modeling_dataset(
         .merge(tracking_feats, on="nfl_id", how="left")
     )
 
-    df["is_starter"] = (df["career_games_started"] >= 10).astype(int)
+    seasons_elapsed = (REFERENCE_SEASON_YEAR - df["draft_year"]).clip(lower=1)
+    df["starts_per_season"] = df["career_games_started"] / seasons_elapsed
+    df["is_starter"] = (df["starts_per_season"] >= TARGET_STARTS_PER_SEASON_THRESHOLD).astype(int)
 
     birth_dt = pd.to_datetime(df["birth_date"], errors="coerce")
     combine_dt = pd.to_datetime(df["draft_year"].astype(str) + "-03-01")
@@ -195,7 +221,8 @@ def compute_position_zscore_frame(df: pd.DataFrame, cols: list[str]) -> pd.DataF
     return pd.DataFrame(z_arr, columns=z_cols, index=df.index)
 
 
-def create_baseline_preprocessor() -> ColumnTransformer:
+def create_baseline_preprocessor(include_ngs: bool = True) -> ColumnTransformer:
+    raw_cols = RAW_COMBINE_COLS if include_ngs else RAW_PHYSICAL_COMBINE_COLS
     numeric_pipe = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="median")),
@@ -209,14 +236,14 @@ def create_baseline_preprocessor() -> ColumnTransformer:
     )
     return ColumnTransformer(
         transformers=[
-            ("raw_num", numeric_pipe, RAW_COMBINE_COLS + ["draft_year"]),
+            ("raw_num", numeric_pipe, raw_cols + ["draft_year"]),
             ("pos_cat", cat_pipe, ["combine_position"]),
         ],
         remainder="drop",
     )
 
 
-def create_engineered_preprocessor() -> ColumnTransformer:
+def create_engineered_preprocessor(include_ngs: bool = True) -> ColumnTransformer:
     pos_z_pipe = Pipeline(
         steps=[
             (
@@ -228,6 +255,7 @@ def create_engineered_preprocessor() -> ColumnTransformer:
             ),
         ]
     )
+    ctx_cols = (NGS_SCORE_COLS + CONTEXT_COLS) if include_ngs else CONTEXT_COLS
     context_pipe = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="median")),
@@ -242,7 +270,7 @@ def create_engineered_preprocessor() -> ColumnTransformer:
     return ColumnTransformer(
         transformers=[
             ("pos_z", pos_z_pipe, ["combine_position"] + ENGINEERED_ZSCORE_COLS),
-            ("context", context_pipe, CONTEXT_COLS),
+            ("context", context_pipe, ctx_cols),
             ("pos_cat", cat_pipe, ["combine_position"]),
         ],
         remainder="drop",
@@ -250,7 +278,12 @@ def create_engineered_preprocessor() -> ColumnTransformer:
 
 
 def split_dataset(df: pd.DataFrame, test_size: float = 0.2, random_state: int = 42):
-    feature_cols = list(dict.fromkeys(["combine_position"] + ENGINEERED_ZSCORE_COLS + CONTEXT_COLS))
+    feature_cols = list(
+        dict.fromkeys(["combine_position"] + ENGINEERED_ZSCORE_COLS + NGS_SCORE_COLS + CONTEXT_COLS)
+    )
+    leaked = FORBIDDEN_LEAKAGE_COLS.intersection(feature_cols)
+    if leaked:
+        raise ValueError(f"Leakage columns detected in features: {sorted(leaked)}")
     X = df[feature_cols].copy()
     y = df["is_starter"].copy()
     strat_key = df["combine_position"].astype(str) + "_" + df["is_starter"].astype(str)

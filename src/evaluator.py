@@ -19,6 +19,8 @@ from sklearn.metrics import (
 
 from src.data_pipeline import (
     ENGINEERED_ZSCORE_COLS,
+    NGS_SCORE_COLS,
+    TARGET_STARTS_PER_SEASON_THRESHOLD,
     TIMED_DRILL_COLS,
     compute_position_zscore_frame,
 )
@@ -64,7 +66,11 @@ def plot_data_overview_and_cohort(df: pd.DataFrame, out_dir: Path) -> Path:
     fig, axes = plt.subplots(1, 3, figsize=(16, 5))
 
     counts = df["is_starter"].value_counts().sort_index()
-    labels = ["Reserve (0)\n< 10 Starts", "Starter (1)\n>= 10 Starts"]
+    thr_label = f"{TARGET_STARTS_PER_SEASON_THRESHOLD:.0f}"
+    labels = [
+        f"Reserve (0)\n< {thr_label} Starts/Season",
+        f"Starter (1)\n>= {thr_label} Starts/Season",
+    ]
     colors = [PALETTE_RESERVE, PALETTE_STARTER]
     bars = axes[0].bar(labels, counts.values, color=colors, width=0.55, edgecolor="#1E293B")
     for bar, val in zip(bars, counts.values):
@@ -79,33 +85,71 @@ def plot_data_overview_and_cohort(df: pd.DataFrame, out_dir: Path) -> Path:
         )
     axes[0].set_ylim(0, counts.max() * 1.2)
     axes[0].set_ylabel("Number of Players")
-    axes[0].set_title("A. Target Class Balance (N = 510)")
+    axes[0].set_title(f"A. Target Class Balance (N = {len(df)})")
 
-    yr_stats = df.groupby("draft_year")["is_starter"].agg(["count", "sum", "mean"]).reset_index()
-    x_yr = np.arange(len(yr_stats))
-    bars_yr = axes[1].bar(
-        x_yr,
-        yr_stats["mean"] * 100.0,
-        color=["#1E40AF", "#2563EB", "#93C5FD"],
-        width=0.55,
-        edgecolor="#1E293B",
+    raw_flag = (df["career_games_started"] >= 10).astype(int)
+    yr_df = df[["draft_year", "is_starter"]].copy()
+    yr_df["raw_ge10"] = raw_flag
+    yr_stats = (
+        yr_df.groupby("draft_year")
+        .agg(
+            count=("is_starter", "count"),
+            raw_rate=("raw_ge10", "mean"),
+            norm_rate=("is_starter", "mean"),
+        )
+        .reset_index()
     )
-    for bar, row in zip(bars_yr, yr_stats.itertuples()):
+    x_yr = np.arange(len(yr_stats))
+    w_yr = 0.36
+    bars_raw = axes[1].bar(
+        x_yr - w_yr / 2,
+        yr_stats["raw_rate"] * 100.0,
+        color="#94A3B8",
+        width=w_yr,
+        edgecolor="#1E293B",
+        label="Raw: Total Starts >= 10",
+    )
+    bars_norm = axes[1].bar(
+        x_yr + w_yr / 2,
+        yr_stats["norm_rate"] * 100.0,
+        color=PALETTE_PRIMARY,
+        width=w_yr,
+        edgecolor="#1E293B",
+        label=f"Normalized: Starts/Season >= {thr_label}",
+    )
+    for bar in bars_raw:
+        h = bar.get_height()
         axes[1].text(
             bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + 1.2,
-            f"{row.mean * 100:.1f}%\n({row.sum}/{row.count})",
+            h + 0.9,
+            f"{h:.1f}%",
             ha="center",
             va="bottom",
+            fontsize=8.5,
+            color="#475569",
             fontweight="bold",
-            fontsize=9,
+        )
+    for bar in bars_norm:
+        h = bar.get_height()
+        axes[1].text(
+            bar.get_x() + bar.get_width() / 2,
+            h + 0.9,
+            f"{h:.1f}%",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            color=PALETTE_PRIMARY,
+            fontweight="bold",
         )
     axes[1].set_xticks(x_yr)
-    axes[1].set_xticklabels(yr_stats["draft_year"].astype(str))
-    axes[1].set_ylim(0, 50)
+    axes[1].set_xticklabels(
+        [f"{int(r.draft_year)}\n(n={int(r.count)})" for r in yr_stats.itertuples()]
+    )
+    axes[1].set_ylim(0, 52)
     axes[1].set_ylabel("Starter Rate (%)")
     axes[1].set_xlabel("Draft Year Cohort")
-    axes[1].set_title("B. Cohort Right-Censoring Effect")
+    axes[1].set_title("B. Cohort Bias Removal via Starts/Season")
+    axes[1].legend(loc="upper right", fontsize=8)
 
     pos_stats = (
         df.groupby("combine_position")["is_starter"]
@@ -414,7 +458,7 @@ def plot_position_zscore_effect(df: pd.DataFrame, out_dir: Path) -> Path:
 
 
 def plot_engineered_feature_analysis(df: pd.DataFrame, out_dir: Path) -> Path:
-    z_df = compute_position_zscore_frame(df, ENGINEERED_ZSCORE_COLS)
+    z_df = compute_position_zscore_frame(df, ENGINEERED_ZSCORE_COLS + NGS_SCORE_COLS)
     y = df["is_starter"].to_numpy()
 
     effect_rows = []
@@ -515,15 +559,15 @@ def plot_pipeline_architecture(out_dir: Path) -> Path:
     draw_box(0.3, 1.0, 2.7, 2.2, "1B. 10Hz Tracking CSV", "combine_tracking.csv\n463,189 rows (83.8 MB)\nFilter entity == PLAYER\n(Remove 32,095 BALL rows)", "#FEF3C7", "#D97706")
 
     draw_box(3.7, 1.0, 3.0, 2.2, "2. Physics Feature Engine", "Convert yd/s, lb -> SI\nv_max, 1s Burst Accel\nSigned Decel + Cut dTheta\nF_brake, E_k = 0.5*m*v^2", "#FFFBEB", "#B45309")
-    draw_box(3.7, 5.1, 3.0, 1.5, "2B. Leakage Guard", "Target: starts >= 10\nDrop career_* & draft_*\nAdd Age, BMI, Ratios,\nDrill Missingness Flags", "#FEF2F2", "#DC2626")
+    draw_box(3.7, 5.1, 3.0, 1.5, "2B. Leakage Guard", "Target: starts/season >= 6\nDrop career_* & draft_*\nAdd Age, BMI, Ratios,\nDrill Missingness Flags", "#FEF2F2", "#DC2626")
 
     draw_box(7.3, 3.0, 2.5, 2.2, "3. Stratified Split", "Merged Player Matrix\nN = 510 Players\n80% Train / 20% Test\nStratify by Position x Target", "#F0FDF4", "#059669")
 
-    draw_box(10.3, 4.4, 2.2, 2.0, "4A. Baseline Path", "Raw Combine Only\nGlobal Median Impute\nStandardScaler\nOneHot(Position)", "#F1F5F9", "#475569")
-    draw_box(10.3, 1.2, 2.2, 2.4, "4B. Engineered Path", "PositionZScoreTransformer\nFit ONLY on X_train\nPos-Median Impute\nZ = (x - mu_p)/sigma_p", "#ECFDF5", "#047857")
+    draw_box(10.3, 4.4, 2.2, 2.0, "4A. Baseline Path", "Raw Combine Only\nGlobal Median Impute\nStandardScaler\nOneHot(Position) [21]", "#F1F5F9", "#475569")
+    draw_box(10.3, 1.2, 2.2, 2.4, "4B. Engineered Path", "PositionZScore (34 Phys)\nStandardScaler (NGS/Ctx)\nL1 SelectFromModel\n50 -> <=18 Features", "#ECFDF5", "#047857")
 
-    draw_box(13.5, 4.4, 2.2, 2.0, "5A. Basic Models", "Logistic Regression\nDecision Tree\n(class_weight=balanced)", "#EEF2FF", "#4338CA")
-    draw_box(13.5, 1.2, 2.2, 2.4, "5B. Extended Models", "SVM (RBF Kernel)\nRandom Forest\n(class_weight=balanced)", "#FAF5FF", "#7E22CE")
+    draw_box(13.5, 4.4, 2.2, 2.0, "5A. Basic (Syllabus)", "Decision Tree (Ent/Gini)\nGaussian Naive Bayes\nSVM (RBF + Platt)", "#EEF2FF", "#4338CA")
+    draw_box(13.5, 1.2, 2.2, 2.4, "5B. Extended Models", "Logistic Regression\n(ElasticNet / L1)\nRandom Forest (200)", "#FAF5FF", "#7E22CE")
 
     draw_arrow(3.0, 2.1, 3.7, 2.1)
     draw_arrow(3.0, 5.85, 3.7, 5.85)
@@ -632,11 +676,88 @@ def compute_position_breakdown(
     return pd.DataFrame(rows).sort_values("position").reset_index(drop=True)
 
 
+def extract_model_coefficients(best_pipe) -> pd.DataFrame:
+    clf = best_pipe.named_steps["classifier"]
+    if not hasattr(clf, "coef_"):
+        return pd.DataFrame(columns=["feature", "coefficient", "abs_coefficient", "direction"])
+
+    prep = best_pipe.named_steps["preprocessor"]
+    names = np.asarray(prep.get_feature_names_out(), dtype=object)
+    if "selector" in best_pipe.named_steps:
+        mask = best_pipe.named_steps["selector"].get_support()
+        names = names[mask]
+
+    coefs = np.asarray(clf.coef_).ravel()
+    rows = []
+    for feat, w in zip(names, coefs):
+        if abs(float(w)) > 1e-6:
+            clean_name = (
+                str(feat)
+                .replace("pos_z__", "")
+                .replace("context__", "")
+                .replace("raw_num__", "")
+                .replace("pos_cat__", "")
+            )
+            rows.append(
+                {
+                    "feature": clean_name,
+                    "coefficient": round(float(w), 4),
+                    "abs_coefficient": round(abs(float(w)), 4),
+                    "direction": "Positive (+)" if w > 0 else "Negative (-)",
+                }
+            )
+    return pd.DataFrame(rows).sort_values("abs_coefficient", ascending=False).reset_index(drop=True)
+
+
+def compute_error_analysis(
+    df: pd.DataFrame,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    y_prob: np.ndarray,
+    y_pred: np.ndarray,
+) -> pd.DataFrame:
+    meta_cols = [
+        "nfl_id",
+        "display_name",
+        "combine_position",
+        "draft_year",
+        "career_games_started",
+        "starts_per_season",
+        "ngs_final_score",
+    ]
+    available_cols = [c for c in meta_cols if c in df.columns]
+    err_df = df.loc[X_test.index, available_cols].copy()
+    err_df["y_true"] = y_test.to_numpy()
+    err_df["y_prob"] = np.round(y_prob, 4)
+    err_df["y_pred"] = y_pred
+    if "starts_per_season" in err_df.columns:
+        err_df["starts_per_season"] = err_df["starts_per_season"].round(2)
+
+    outcomes = np.where(
+        (err_df["y_true"] == 1) & (err_df["y_pred"] == 1),
+        "TP",
+        np.where(
+            (err_df["y_true"] == 0) & (err_df["y_pred"] == 0),
+            "TN",
+            np.where((err_df["y_true"] == 1) & (err_df["y_pred"] == 0), "FN", "FP"),
+        ),
+    )
+    err_df["outcome"] = outcomes
+    err_df["error_margin"] = np.round(np.abs(err_df["y_true"] - err_df["y_prob"]), 4)
+    return (
+        err_df[err_df["outcome"].isin(["FN", "FP"])]
+        .sort_values(["outcome", "error_margin"], ascending=[True, False])
+        .reset_index(drop=True)
+    )
+
+
 def export_evaluation_artifacts(
     summary_df: pd.DataFrame,
     X_test: pd.DataFrame,
     y_test: pd.Series,
     report_dir: Path,
+    df: pd.DataFrame | None = None,
+    ablation_df: pd.DataFrame | None = None,
 ) -> dict[str, Path]:
     report_dir.mkdir(parents=True, exist_ok=True)
     csv_path = report_dir / "model_evaluation_summary.csv"
@@ -661,6 +782,18 @@ def export_evaluation_artifacts(
     )
     pred_path = report_dir / "test_predictions.csv"
     pred_df.to_csv(pred_path, index_label="row_idx")
+
+    coef_df = extract_model_coefficients(best_pipe)
+    coef_path = report_dir / "feature_coefficients.csv"
+    coef_df.to_csv(coef_path, index=False)
+
+    err_df = (
+        compute_error_analysis(df, X_test, y_test, best_prob, best_pred)
+        if df is not None
+        else pd.DataFrame()
+    )
+    err_path = report_dir / "error_analysis.csv"
+    err_df.to_csv(err_path, index=False)
 
     delta_df = compute_baseline_vs_engineered_delta(summary_df)
     pos_df = compute_position_breakdown(X_test, y_test, best_prob, best_pred)
@@ -695,7 +828,8 @@ def export_evaluation_artifacts(
         "",
         "## 2. Best Model Selected Strictly by Validation ROC-AUC",
         "",
-        f"- Feature Set: `{best_row['feature_set']}`",
+        f"- Target Definition: `starts_per_season = career_games_started / (2026 - draft_year) >= {TARGET_STARTS_PER_SEASON_THRESHOLD:.1f}`",
+        f"- Feature Set: `{best_row['feature_set']}` (Selected Features: `{int(best_row['transformed_features'])}`)",
         f"- Model: `{best_row['model']}` ({best_row['tier']})",
         f"- Best Hyperparameters: `{best_row['best_params']}`",
         f"- OOF Optimal Threshold: `{best_row['Threshold']:.2f}`",
@@ -704,32 +838,86 @@ def export_evaluation_artifacts(
         f"- Test Precision: `{best_row['Test_Prec']:.4f}` | Test Recall: `{best_row['Test_Rec']:.4f}` | Test Accuracy: `{best_row['Test_Acc']:.4f}`",
         f"- Test Confusion Matrix: `TN={tn}, FP={fp}, FN={fn}, TP={tp}`",
         "",
-        "## 3. Baseline vs Engineered Feature Set Comparison",
+        "## 3. Baseline vs Engineered (+ L1 Selection) Comparison",
         "",
         "```text",
         delta_df.to_string(index=False),
         "```",
         "",
-        "## 4. Per-Position Held-Out Test Breakdown (Best Model)",
-        "",
-        "```text",
-        pos_df.to_string(index=False),
-        "```",
-        "",
     ]
+
+    if ablation_df is not None and not ablation_df.empty:
+        md_lines.extend(
+            [
+                "## 4. Pure Physical / No-NGS Ablation Audit (Removing Pre-Draft NGS Scores)",
+                "",
+                "```text",
+                ablation_df.to_string(index=False),
+                "```",
+                "",
+            ]
+        )
+
+    if not coef_df.empty:
+        md_lines.extend(
+            [
+                "## 5. Best Model Non-Zero Coefficients (Interpretability)",
+                "",
+                "```text",
+                coef_df.to_string(index=False),
+                "```",
+                "",
+            ]
+        )
+
+    md_lines.extend(
+        [
+            "## 6. Per-Position Held-Out Test Breakdown (Best Model)",
+            "",
+            "```text",
+            pos_df.to_string(index=False),
+            "```",
+            "",
+        ]
+    )
+
+    if not err_df.empty:
+        fn_df = err_df[err_df["outcome"] == "FN"].head(10)
+        fp_df = err_df[err_df["outcome"] == "FP"].head(10)
+        md_lines.extend(
+            [
+                f"## 7. Automated Error Analysis (FN={int(fn)} Missed Starters, FP={int(fp)} Overestimated Reserves)",
+                "",
+                "### Top False Negatives (Actual Starters Predicted as Reserve)",
+                "",
+                "```text",
+                fn_df.to_string(index=False) if not fn_df.empty else "None",
+                "```",
+                "",
+                "### Top False Positives (Actual Reserves Predicted as Starter)",
+                "",
+                "```text",
+                fp_df.to_string(index=False) if not fp_df.empty else "None",
+                "```",
+                "",
+            ]
+        )
+
     md_path = report_dir / "evaluation_report.md"
     md_path.write_text("\n".join(md_lines), encoding="utf-8")
 
     return {
         "summary_csv": csv_path,
         "predictions_csv": pred_path,
+        "coefficients_csv": coef_path,
+        "error_analysis_csv": err_path,
         "report_md": md_path,
     }
 
 
 def plot_model_performance_comparison(summary_df: pd.DataFrame, out_dir: Path) -> Path:
-    models = ["logistic_regression", "decision_tree", "svm_rbf", "random_forest"]
-    short_names = ["LogReg", "DecTree", "SVM-RBF", "RandForest"]
+    models = ["decision_tree", "gaussian_nb", "svm_rbf", "logistic_regression", "random_forest"]
+    short_names = ["DecTree", "GaussNB", "SVM-RBF", "LogReg", "RandForest"]
     base = summary_df[summary_df["feature_set"] == "baseline"].set_index("model").reindex(models)
     eng = summary_df[summary_df["feature_set"] == "engineered"].set_index("model").reindex(models)
 
@@ -768,9 +956,10 @@ def plot_model_performance_comparison(summary_df: pd.DataFrame, out_dir: Path) -
     axes[1].legend(loc="lower right")
 
     short_map = {
-        "logistic_regression": "LogReg",
         "decision_tree": "DecTree",
+        "gaussian_nb": "GaussNB",
         "svm_rbf": "SVM-RBF",
+        "logistic_regression": "LogReg",
         "random_forest": "RandForest",
     }
     labels_all = [
@@ -808,9 +997,10 @@ def plot_roc_and_pr_curves(
     out_dir: Path,
 ) -> Path:
     model_colors = {
-        "logistic_regression": "#1D4ED8",
         "decision_tree": "#D97706",
+        "gaussian_nb": "#DC2626",
         "svm_rbf": "#7C3AED",
+        "logistic_regression": "#1D4ED8",
         "random_forest": "#059669",
     }
 
@@ -845,7 +1035,7 @@ def plot_roc_and_pr_curves(
     axes[1].legend(loc="upper right", fontsize=8)
 
     fig.suptitle(
-        "Held-Out Test Discrimination Curves Across All 8 Model Pipelines",
+        f"Held-Out Test Discrimination Curves Across All {len(summary_df)} Model Pipelines",
         fontsize=13,
         fontweight="bold",
         y=1.02,
