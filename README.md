@@ -212,11 +212,12 @@ MachineLearning_Project/
 ├── requirements.txt             # Danh sách thư viện Python 3.13 cố định phiên bản
 ├── README.md                    # Tài liệu kỹ thuật, phân tích thuật toán & lộ trình thuyết trình
 ├── .gitignore                   # Bỏ qua .venv, cache, file tạm khi đẩy lên GitHub
-├── src/                         # Mã nguồn backend cốt lõi (100% không comment theo yêu cầu đề thi)
+├── src/                         # Mã nguồn backend cốt lõi (tên hàm tiếng Việt dễ đọc, 0 comment)
 │   ├── tracking_extractor.py    # Trích xuất 19 đặc trưng vật lý từ 463.189 dòng cảm biến 10Hz
-│   ├── data_pipeline.py         # Kiểm toán leakage, chuẩn hóa target starts/season, PositionZScoreTransformer
-│   ├── model_trainer.py         # 3 Basic + 2 Extended, L1 SelectFromModel, GridSearchCV 5-fold, OOF threshold
-│   └── evaluator.py             # Xuất báo cáo CSV/Markdown, trọng số, phân tích lỗi FN/FP và 9 biểu đồ
+│   ├── data_pipeline.py         # Chống rò rỉ, chuẩn hóa target starts/season, PositionZScoreTransformer
+│   ├── model_trainer.py         # 3 Basic + 2 Extended, lọc L1 SelectFromModel, GridSearchCV 5-fold, OOF
+│   ├── evaluator.py             # Chọn mô hình tốt nhất, trọng số L1, phân tích lỗi FN/FP & xuất báo cáo
+│   └── visualizer.py            # Vẽ toàn bộ 9 biểu đồ phân tích và sơ đồ kiến trúc bằng tiếng Việt
 ├── data/
 │   ├── raw/                     # Dữ liệu gốc (4 file CSV)
 │   └── processed/               # Dữ liệu đã xử lý & cache tracking features

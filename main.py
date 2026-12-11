@@ -1,37 +1,35 @@
 import argparse
 from pathlib import Path
 import time
-import joblib
 
 from src.data_pipeline import (
-    ENGINEERED_ZSCORE_COLS,
-    NGS_SCORE_COLS,
-    PHYSICS_COLS,
-    RAW_COMBINE_COLS,
-    TARGET_STARTS_PER_SEASON_THRESHOLD,
-    build_modeling_dataset,
-    split_dataset,
+    COT_CHUAN_HOA_ZSCORE_VI_TRI,
+    COT_COMBINE_GOC,
+    COT_DIEM_NGS,
+    COT_VAT_LY_10HZ,
+    NGUONG_TRAN_DA_CHINH_MOI_MUA,
+    chia_tap_huan_luyen_va_kiem_tra,
+    xay_dung_bo_du_lieu,
 )
 from src.evaluator import (
-    compute_baseline_vs_engineered_delta,
-    export_evaluation_artifacts,
-    extract_model_coefficients,
-    generate_all_analysis_figures,
-    select_best_model_row,
+    chon_mo_hinh_tot_nhat,
+    so_sanh_co_ban_va_nang_cao,
+    xuat_bao_cao_danh_gia,
 )
-from src.model_trainer import run_no_ngs_ablation, train_all_pipelines
+from src.model_trainer import chay_kiem_toan_bo_ngs, huan_luyen_tat_ca_mo_hinh
+from src.visualizer import ve_tat_ca_9_bieu_do
 
 
-def parse_args() -> argparse.Namespace:
+def doc_tham_so_dong_lenh() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--recompute", action="store_true")
     parser.add_argument("--plots", action="store_true")
     return parser.parse_args()
 
 
-def main() -> None:
+def chay_he_thong() -> None:
     t_start = time.perf_counter()
-    args = parse_args()
+    args = doc_tham_so_dong_lenh()
 
     root = Path(__file__).resolve().parent
     raw_dir = root / "data" / "raw"
@@ -40,14 +38,15 @@ def main() -> None:
     fig_dir = root / "artifacts" / "figures"
     report_dir = root / "artifacts" / "reports"
 
-    df = build_modeling_dataset(
+    df = xay_dung_bo_du_lieu(
         raw_dir=raw_dir,
         processed_dir=processed_dir,
         force_recompute_tracking=args.recompute,
     )
-
-    X_train, X_test, y_train, y_test = split_dataset(df, test_size=0.2, random_state=42)
-    train_summary = train_all_pipelines(
+    X_train, X_test, y_train, y_test = chia_tap_huan_luyen_va_kiem_tra(
+        df, test_size=0.2, random_state=42
+    )
+    train_summary = huan_luyen_tat_ca_mo_hinh(
         X_train,
         y_train,
         model_dir=model_dir,
@@ -55,14 +54,14 @@ def main() -> None:
         y_test=y_test,
         random_state=42,
     )
-    ablation_df = run_no_ngs_ablation(
+    ablation_df = chay_kiem_toan_bo_ngs(
         X_train,
         y_train,
         X_test,
         y_test,
         random_state=42,
     )
-    report_paths = export_evaluation_artifacts(
+    report_paths = xuat_bao_cao_danh_gia(
         summary_df=train_summary,
         X_test=X_test,
         y_test=y_test,
@@ -72,7 +71,7 @@ def main() -> None:
     )
     t_train_done = time.perf_counter() - t_start
 
-    display_cols = [
+    cot_hien_thi = [
         "feature_set",
         "tier",
         "model",
@@ -88,22 +87,20 @@ def main() -> None:
         "Test_Acc",
         "train_time_sec",
     ]
-    best_row = select_best_model_row(train_summary)
-    delta_df = compute_baseline_vs_engineered_delta(train_summary)
-    best_pipe = joblib.load(best_row["artifact_path"])
-    coef_df = extract_model_coefficients(best_pipe)
+    best_row = chon_mo_hinh_tot_nhat(train_summary)
+    delta_df = so_sanh_co_ban_va_nang_cao(train_summary)
 
     print(f"Dataset shape: {df.shape}")
-    print(f"Target definition: starts_per_season >= {TARGET_STARTS_PER_SEASON_THRESHOLD:.1f}")
+    print(f"Target definition: starts_per_season >= {NGUONG_TRAN_DA_CHINH_MOI_MUA:.1f}")
     print(f"Train/Test split: {len(X_train)} train / {len(X_test)} test")
     print(f"Target rate -> Train: {y_train.mean():.3f} | Test: {y_test.mean():.3f}")
     print(
-        f"Features -> Raw Combine: {len(RAW_COMBINE_COLS)} (NGS: {len(NGS_SCORE_COLS)}) | "
-        f"10Hz Physics: {len(PHYSICS_COLS)} | "
-        f"Position Z-Score Physical Group: {len(ENGINEERED_ZSCORE_COLS)}"
+        f"Features -> Raw Combine: {len(COT_COMBINE_GOC)} (NGS: {len(COT_DIEM_NGS)}) | "
+        f"10Hz Physics: {len(COT_VAT_LY_10HZ)} | "
+        f"Position Z-Score Physical Group: {len(COT_CHUAN_HOA_ZSCORE_VI_TRI)}"
     )
     print("\nModel Evaluation Summary (5-Fold Stratified CV + Held-Out Test):")
-    print(train_summary[display_cols].to_string(index=False))
+    print(train_summary[cot_hien_thi].to_string(index=False))
     print("\nBaseline vs Engineered (+ L1 Selection) Delta:")
     print(delta_df.to_string(index=False))
     print("\nPure Physical / No-NGS Ablation Audit:")
@@ -117,9 +114,6 @@ def main() -> None:
         f"Test_F1={best_row['Test_F1']:.4f} | Prec={best_row['Test_Prec']:.4f} | Rec={best_row['Test_Rec']:.4f} | Acc={best_row['Test_Acc']:.4f}"
         f"\n  Confusion (Te) : TN={int(best_row['TN'])} | FP={int(best_row['FP'])} | FN={int(best_row['FN'])} | TP={int(best_row['TP'])}"
     )
-    if not coef_df.empty:
-        print("\nBest Model Non-Zero Coefficients:")
-        print(coef_df.to_string(index=False))
     print("\nSaved evaluation reports:")
     for p in report_paths.values():
         print(f" - {p}")
@@ -127,7 +121,7 @@ def main() -> None:
 
     if args.plots:
         t_plot = time.perf_counter()
-        fig_paths = generate_all_analysis_figures(
+        fig_paths = ve_tat_ca_9_bieu_do(
             df=df,
             tracking_path=raw_dir / "combine_tracking.csv",
             fig_dir=fig_dir,
@@ -141,4 +135,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    chay_he_thong()

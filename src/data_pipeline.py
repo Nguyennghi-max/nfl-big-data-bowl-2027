@@ -8,13 +8,13 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from src.tracking_extractor import get_or_extract_tracking_features
+from src.tracking_extractor import lay_hoac_trich_xuat_cam_bien
 
 
-TARGET_STARTS_PER_SEASON_THRESHOLD = 6.0
-REFERENCE_SEASON_YEAR = 2026
+NGUONG_TRAN_DA_CHINH_MOI_MUA = 6.0
+NAM_MOC_QUAN_SAT = 2026
 
-POWER_CONFERENCES = {
+GIAI_DAI_HOC_MANH = {
     "Southeastern Conference",
     "Big Ten Conference",
     "Atlantic Coast Conference",
@@ -22,7 +22,7 @@ POWER_CONFERENCES = {
     "Pacific Twelve Conference",
 }
 
-RAW_PHYSICAL_COMBINE_COLS = [
+COT_THE_CHAT_COMBINE = [
     "combine_height",
     "combine_weight",
     "hand_size",
@@ -37,15 +37,15 @@ RAW_PHYSICAL_COMBINE_COLS = [
     "bench_reps",
 ]
 
-NGS_SCORE_COLS = [
+COT_DIEM_NGS = [
     "ngs_athleticism_score",
     "ngs_college_production_score",
     "ngs_final_score",
 ]
 
-RAW_COMBINE_COLS = RAW_PHYSICAL_COMBINE_COLS + NGS_SCORE_COLS
+COT_COMBINE_GOC = COT_THE_CHAT_COMBINE + COT_DIEM_NGS
 
-TIMED_DRILL_COLS = [
+COT_BAI_THI_THE_LUC = [
     "ten_yd_split",
     "forty",
     "vertical",
@@ -55,7 +55,7 @@ TIMED_DRILL_COLS = [
     "bench_reps",
 ]
 
-PHYSICS_COLS = [
+COT_VAT_LY_10HZ = [
     "v_max_mps",
     "v_p95_mps",
     "a_max_mps2",
@@ -77,13 +77,13 @@ PHYSICS_COLS = [
     "momentum_max_kg_mps",
 ]
 
-DERIVED_BIO_COLS = [
+COT_TY_LE_CO_THE = [
     "bmi",
     "wingspan_height_ratio",
     "arm_height_ratio",
 ]
 
-CONTEXT_COLS = [
+COT_NGU_CANH = [
     "draft_year",
     "age_at_combine",
     "num_drills_completed",
@@ -94,7 +94,7 @@ CONTEXT_COLS = [
     "miss_bench_reps",
 ]
 
-FORBIDDEN_LEAKAGE_COLS = {
+COT_CAM_RO_RI_TUONG_LAI = {
     "draft_round",
     "draft_pick_within_round",
     "draft_overall_pick",
@@ -110,7 +110,7 @@ FORBIDDEN_LEAKAGE_COLS = {
     "is_starter",
 }
 
-ENGINEERED_ZSCORE_COLS = RAW_PHYSICAL_COMBINE_COLS + DERIVED_BIO_COLS + PHYSICS_COLS
+COT_CHUAN_HOA_ZSCORE_VI_TRI = COT_THE_CHAT_COMBINE + COT_TY_LE_CO_THE + COT_VAT_LY_10HZ
 
 
 class PositionZScoreTransformer(BaseEstimator, TransformerMixin):
@@ -119,44 +119,51 @@ class PositionZScoreTransformer(BaseEstimator, TransformerMixin):
         self.feature_cols = feature_cols
         self.eps = eps
 
+    def _tra_cuu_theo_vi_tri(
+        self,
+        bang_theo_nhom: pd.DataFrame,
+        du_phong_toan_cuc: pd.Series,
+        cac_vi_tri: np.ndarray,
+    ) -> np.ndarray:
+        ket_qua_nhom = bang_theo_nhom.reindex(cac_vi_tri).to_numpy(dtype=float)
+        gia_tri_toan_cuc = du_phong_toan_cuc.to_numpy(dtype=float)
+        return np.where(np.isnan(ket_qua_nhom), gia_tri_toan_cuc, ket_qua_nhom)
+
+    def _dien_khuyet_theo_vi_tri(self, df: pd.DataFrame) -> pd.DataFrame:
+        gia_tri = df[self.feature_cols].to_numpy(dtype=float, copy=True)
+        cac_vi_tri = df[self.group_col].to_numpy()
+        trung_vi_dien = self._tra_cuu_theo_vi_tri(
+            self.group_medians_, self.global_medians_, cac_vi_tri
+        )
+        vi_tri_trong = np.isnan(gia_tri)
+        gia_tri[vi_tri_trong] = trung_vi_dien[vi_tri_trong]
+        ket_qua = pd.DataFrame(gia_tri, columns=self.feature_cols, index=df.index)
+        ket_qua[self.group_col] = cac_vi_tri
+        return ket_qua
+
     def fit(self, X: pd.DataFrame, y=None):
         df = X[[self.group_col] + self.feature_cols].copy()
         self.global_medians_ = df[self.feature_cols].median()
         self.group_medians_ = df.groupby(self.group_col)[self.feature_cols].median()
 
-        imputed = self._impute_frame(df)
-        self.global_means_ = imputed[self.feature_cols].mean()
-        self.global_stds_ = imputed[self.feature_cols].std(ddof=0).replace(0.0, 1.0)
-        self.group_means_ = imputed.groupby(self.group_col)[self.feature_cols].mean()
+        da_dien = self._dien_khuyet_theo_vi_tri(df)
+        self.global_means_ = da_dien[self.feature_cols].mean()
+        self.global_stds_ = da_dien[self.feature_cols].std(ddof=0).replace(0.0, 1.0)
+        self.group_means_ = da_dien.groupby(self.group_col)[self.feature_cols].mean()
         self.group_stds_ = (
-            imputed.groupby(self.group_col)[self.feature_cols]
+            da_dien.groupby(self.group_col)[self.feature_cols]
             .std(ddof=0)
             .replace(0.0, 1.0)
             .fillna(1.0)
         )
         return self
 
-    def _impute_frame(self, df: pd.DataFrame) -> pd.DataFrame:
-        vals = df[self.feature_cols].to_numpy(dtype=float, copy=True)
-        groups = df[self.group_col].to_numpy()
-        med_lookup = self.group_medians_.reindex(groups).to_numpy(dtype=float)
-        global_med = self.global_medians_.to_numpy(dtype=float)
-        fill_vals = np.where(np.isnan(med_lookup), global_med, med_lookup)
-        nan_mask = np.isnan(vals)
-        vals[nan_mask] = fill_vals[nan_mask]
-        out = pd.DataFrame(vals, columns=self.feature_cols, index=df.index)
-        out[self.group_col] = groups
-        return out
-
     def transform(self, X: pd.DataFrame) -> np.ndarray:
-        df = X[[self.group_col] + self.feature_cols].copy()
-        imputed = self._impute_frame(df)
-        vals = imputed[self.feature_cols].to_numpy(dtype=float)
-        groups = imputed[self.group_col].to_numpy()
-        mu_lookup = self.group_means_.reindex(groups).to_numpy(dtype=float)
-        mu = np.where(np.isnan(mu_lookup), self.global_means_.to_numpy(dtype=float), mu_lookup)
-        sd_lookup = self.group_stds_.reindex(groups).to_numpy(dtype=float)
-        sigma = np.where(np.isnan(sd_lookup), self.global_stds_.to_numpy(dtype=float), sd_lookup)
+        da_dien = self._dien_khuyet_theo_vi_tri(X[[self.group_col] + self.feature_cols].copy())
+        vals = da_dien[self.feature_cols].to_numpy(dtype=float)
+        cac_vi_tri = da_dien[self.group_col].to_numpy()
+        mu = self._tra_cuu_theo_vi_tri(self.group_means_, self.global_means_, cac_vi_tri)
+        sigma = self._tra_cuu_theo_vi_tri(self.group_stds_, self.global_stds_, cac_vi_tri)
         sigma = np.clip(sigma, a_min=self.eps, a_max=None)
         return (vals - mu) / sigma
 
@@ -164,7 +171,35 @@ class PositionZScoreTransformer(BaseEstimator, TransformerMixin):
         return np.array([f"z_{col}" for col in self.feature_cols], dtype=object)
 
 
-def build_modeling_dataset(
+def them_nhan_muc_tieu_chuan_hoa(df: pd.DataFrame) -> pd.DataFrame:
+    so_mua_thi_dau = (NAM_MOC_QUAN_SAT - df["draft_year"]).clip(lower=1)
+    df["starts_per_season"] = df["career_games_started"] / so_mua_thi_dau
+    df["is_starter"] = (df["starts_per_season"] >= NGUONG_TRAN_DA_CHINH_MOI_MUA).astype(int)
+    return df
+
+
+def them_dac_trung_combine_va_ngu_canh(df: pd.DataFrame) -> pd.DataFrame:
+    ngay_sinh = pd.to_datetime(df["birth_date"], errors="coerce")
+    ngay_combine = pd.to_datetime(df["draft_year"].astype(str) + "-03-01")
+    df["age_at_combine"] = (ngay_combine - ngay_sinh).dt.days / 365.25
+
+    chieu_cao_m = df["combine_height"] * 0.0254
+    can_nang_kg = df["combine_weight"] * 0.45359237
+    df["bmi"] = can_nang_kg / (chieu_cao_m ** 2)
+    df["wingspan_height_ratio"] = df["wing_span"] / df["combine_height"]
+    df["arm_height_ratio"] = df["arm_length"] / df["combine_height"]
+
+    df["num_drills_completed"] = df[COT_BAI_THI_THE_LUC].notna().sum(axis=1)
+    df["is_power_conference"] = df["college_conference"].isin(GIAI_DAI_HOC_MANH).astype(int)
+
+    df["miss_forty"] = df["forty"].isna().astype(int)
+    df["miss_three_cone"] = df["three_cone"].isna().astype(int)
+    df["miss_short_shuttle"] = df["short_shuttle"].isna().astype(int)
+    df["miss_bench_reps"] = df["bench_reps"].isna().astype(int)
+    return df
+
+
+def xay_dung_bo_du_lieu(
     raw_dir: Path,
     processed_dir: Path,
     force_recompute_tracking: bool = False,
@@ -173,11 +208,10 @@ def build_modeling_dataset(
     combine = pd.read_csv(raw_dir / "combine_results.csv")
     career = pd.read_csv(raw_dir / "player_career_successes.csv")
 
-    tracking_cache = processed_dir / "tracking_features.csv"
-    tracking_feats = get_or_extract_tracking_features(
+    tracking_feats = lay_hoac_trich_xuat_cam_bien(
         raw_dir / "combine_tracking.csv",
         combine,
-        tracking_cache,
+        processed_dir / "tracking_features.csv",
         force_recompute=force_recompute_tracking,
     )
 
@@ -186,105 +220,92 @@ def build_modeling_dataset(
         .merge(career, on="nfl_id", how="inner")
         .merge(tracking_feats, on="nfl_id", how="left")
     )
-
-    seasons_elapsed = (REFERENCE_SEASON_YEAR - df["draft_year"]).clip(lower=1)
-    df["starts_per_season"] = df["career_games_started"] / seasons_elapsed
-    df["is_starter"] = (df["starts_per_season"] >= TARGET_STARTS_PER_SEASON_THRESHOLD).astype(int)
-
-    birth_dt = pd.to_datetime(df["birth_date"], errors="coerce")
-    combine_dt = pd.to_datetime(df["draft_year"].astype(str) + "-03-01")
-    df["age_at_combine"] = (combine_dt - birth_dt).dt.days / 365.25
-
-    height_m = df["combine_height"] * 0.0254
-    weight_kg = df["combine_weight"] * 0.45359237
-    df["bmi"] = weight_kg / (height_m ** 2)
-    df["wingspan_height_ratio"] = df["wing_span"] / df["combine_height"]
-    df["arm_height_ratio"] = df["arm_length"] / df["combine_height"]
-
-    df["num_drills_completed"] = df[TIMED_DRILL_COLS].notna().sum(axis=1)
-    df["is_power_conference"] = df["college_conference"].isin(POWER_CONFERENCES).astype(int)
-
-    df["miss_forty"] = df["forty"].isna().astype(int)
-    df["miss_three_cone"] = df["three_cone"].isna().astype(int)
-    df["miss_short_shuttle"] = df["short_shuttle"].isna().astype(int)
-    df["miss_bench_reps"] = df["bench_reps"].isna().astype(int)
+    df = them_nhan_muc_tieu_chuan_hoa(df)
+    df = them_dac_trung_combine_va_ngu_canh(df)
 
     processed_dir.mkdir(parents=True, exist_ok=True)
     df.to_csv(processed_dir / "modeling_dataset.csv", index=False)
     return df
 
 
-def compute_position_zscore_frame(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
+def tinh_bang_zscore_theo_vi_tri(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
     transformer = PositionZScoreTransformer(group_col="combine_position", feature_cols=cols)
     z_arr = transformer.fit_transform(df)
     z_cols = [f"z_{c}" for c in cols]
     return pd.DataFrame(z_arr, columns=z_cols, index=df.index)
 
 
-def create_baseline_preprocessor(include_ngs: bool = True) -> ColumnTransformer:
-    raw_cols = RAW_COMBINE_COLS if include_ngs else RAW_PHYSICAL_COMBINE_COLS
-    numeric_pipe = Pipeline(
+def tao_bo_tien_xu_ly_co_ban(include_ngs: bool = True) -> ColumnTransformer:
+    cot_so = COT_COMBINE_GOC if include_ngs else COT_THE_CHAT_COMBINE
+    nhanh_so = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
         ]
     )
-    cat_pipe = Pipeline(
+    nhanh_vi_tri = Pipeline(
         steps=[
             ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
         ]
     )
     return ColumnTransformer(
         transformers=[
-            ("raw_num", numeric_pipe, raw_cols + ["draft_year"]),
-            ("pos_cat", cat_pipe, ["combine_position"]),
+            ("raw_num", nhanh_so, cot_so + ["draft_year"]),
+            ("pos_cat", nhanh_vi_tri, ["combine_position"]),
         ],
         remainder="drop",
     )
 
 
-def create_engineered_preprocessor(include_ngs: bool = True) -> ColumnTransformer:
-    pos_z_pipe = Pipeline(
+def tao_bo_tien_xu_ly_nang_cao(include_ngs: bool = True) -> ColumnTransformer:
+    nhanh_zscore = Pipeline(
         steps=[
             (
                 "pos_zscore",
                 PositionZScoreTransformer(
                     group_col="combine_position",
-                    feature_cols=ENGINEERED_ZSCORE_COLS,
+                    feature_cols=COT_CHUAN_HOA_ZSCORE_VI_TRI,
                 ),
             ),
         ]
     )
-    ctx_cols = (NGS_SCORE_COLS + CONTEXT_COLS) if include_ngs else CONTEXT_COLS
-    context_pipe = Pipeline(
+    cot_ngu_canh = (COT_DIEM_NGS + COT_NGU_CANH) if include_ngs else COT_NGU_CANH
+    nhanh_ngu_canh = Pipeline(
         steps=[
             ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
         ]
     )
-    cat_pipe = Pipeline(
+    nhanh_vi_tri = Pipeline(
         steps=[
             ("encoder", OneHotEncoder(handle_unknown="ignore", sparse_output=False)),
         ]
     )
     return ColumnTransformer(
         transformers=[
-            ("pos_z", pos_z_pipe, ["combine_position"] + ENGINEERED_ZSCORE_COLS),
-            ("context", context_pipe, ctx_cols),
-            ("pos_cat", cat_pipe, ["combine_position"]),
+            ("pos_z", nhanh_zscore, ["combine_position"] + COT_CHUAN_HOA_ZSCORE_VI_TRI),
+            ("context", nhanh_ngu_canh, cot_ngu_canh),
+            ("pos_cat", nhanh_vi_tri, ["combine_position"]),
         ],
         remainder="drop",
     )
 
 
-def split_dataset(df: pd.DataFrame, test_size: float = 0.2, random_state: int = 42):
-    feature_cols = list(
-        dict.fromkeys(["combine_position"] + ENGINEERED_ZSCORE_COLS + NGS_SCORE_COLS + CONTEXT_COLS)
+def chia_tap_huan_luyen_va_kiem_tra(
+    df: pd.DataFrame,
+    test_size: float = 0.2,
+    random_state: int = 42,
+):
+    cot_dau_vao = list(
+        dict.fromkeys(["combine_position"] + COT_CHUAN_HOA_ZSCORE_VI_TRI + COT_DIEM_NGS + COT_NGU_CANH)
     )
-    leaked = FORBIDDEN_LEAKAGE_COLS.intersection(feature_cols)
-    if leaked:
-        raise ValueError(f"Leakage columns detected in features: {sorted(leaked)}")
-    X = df[feature_cols].copy()
+    cot_bi_ro_ri = COT_CAM_RO_RI_TUONG_LAI.intersection(cot_dau_vao)
+    if cot_bi_ro_ri:
+        raise ValueError(f"Phat hien cot ro ri tuong lai trong dau vao: {sorted(cot_bi_ro_ri)}")
+
+    X = df[cot_dau_vao].copy()
     y = df["is_starter"].copy()
-    strat_key = df["combine_position"].astype(str) + "_" + df["is_starter"].astype(str)
-    return train_test_split(X, y, test_size=test_size, random_state=random_state, stratify=strat_key)
+    khoa_phan_tang = df["combine_position"].astype(str) + "_" + df["is_starter"].astype(str)
+    return train_test_split(
+        X, y, test_size=test_size, random_state=random_state, stratify=khoa_phan_tang
+    )

@@ -23,12 +23,12 @@ from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
 from src.data_pipeline import (
-    create_baseline_preprocessor,
-    create_engineered_preprocessor,
+    tao_bo_tien_xu_ly_co_ban,
+    tao_bo_tien_xu_ly_nang_cao,
 )
 
 
-def build_model_specs(random_state: int = 42) -> dict:
+def khoi_tao_danh_sach_mo_hinh(random_state: int = 42) -> dict:
     return {
         "decision_tree": (
             "Basic",
@@ -82,7 +82,7 @@ def build_model_specs(random_state: int = 42) -> dict:
     }
 
 
-def build_param_grids() -> dict:
+def tao_luoi_sieu_tham_so() -> dict:
     return {
         "decision_tree": {
             "classifier__criterion": ["entropy", "gini"],
@@ -107,7 +107,7 @@ def build_param_grids() -> dict:
     }
 
 
-def create_l1_feature_selector(random_state: int = 42, max_features: int = 18) -> SelectFromModel:
+def tao_bo_loc_dac_trung_l1(random_state: int = 42, max_features: int = 18) -> SelectFromModel:
     return SelectFromModel(
         LogisticRegression(
             solver="saga",
@@ -122,27 +122,50 @@ def create_l1_feature_selector(random_state: int = 42, max_features: int = 18) -
     )
 
 
-def find_optimal_f1_threshold(y_true: pd.Series, y_prob: np.ndarray) -> tuple[float, float]:
-    thresholds = np.linspace(0.20, 0.75, 56)
-    best_thr = 0.50
-    best_f1 = -1.0
-    for thr in thresholds:
-        score = f1_score(y_true, (y_prob >= thr).astype(int), zero_division=0)
-        if score > best_f1:
-            best_f1 = float(score)
-            best_thr = float(thr)
-    return best_thr, best_f1
+def tim_nguong_f1_toi_uu(y_true: pd.Series, y_prob: np.ndarray) -> tuple[float, float]:
+    cac_nguong = np.linspace(0.20, 0.75, 56)
+    nguong_tot_nhat = 0.50
+    f1_tot_nhat = -1.0
+    for thr in cac_nguong:
+        diem_f1 = f1_score(y_true, (y_prob >= thr).astype(int), zero_division=0)
+        if diem_f1 > f1_tot_nhat:
+            f1_tot_nhat = float(diem_f1)
+            nguong_tot_nhat = float(thr)
+    return nguong_tot_nhat, f1_tot_nhat
 
 
-def format_best_params(params: dict) -> str:
-    cleaned = []
+def dinh_dang_tham_so_toi_uu(params: dict) -> str:
+    danh_sach = []
     for k, v in params.items():
-        short_k = k.replace("classifier__estimator__", "").replace("classifier__", "")
-        cleaned.append(f"{short_k}={v}")
-    return ", ".join(cleaned)
+        ten_ngan = k.replace("classifier__estimator__", "").replace("classifier__", "")
+        danh_sach.append(f"{ten_ngan}={v}")
+    return ", ".join(danh_sach)
 
 
-def train_all_pipelines(
+def cham_diem_tap_kiem_tra(
+    best_pipeline: Pipeline,
+    nguong_cat: float,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+) -> dict:
+    test_prob = best_pipeline.predict_proba(X_test)[:, 1]
+    test_pred = (test_prob >= nguong_cat).astype(int)
+    tn, fp, fn, tp = confusion_matrix(y_test, test_pred, labels=[0, 1]).ravel()
+    return {
+        "Test_AUC": round(float(roc_auc_score(y_test, test_prob)), 4),
+        "Test_PR_AUC": round(float(average_precision_score(y_test, test_prob)), 4),
+        "Test_F1": round(float(f1_score(y_test, test_pred, zero_division=0)), 4),
+        "Test_Prec": round(float(precision_score(y_test, test_pred, zero_division=0)), 4),
+        "Test_Rec": round(float(recall_score(y_test, test_pred, zero_division=0)), 4),
+        "Test_Acc": round(float(accuracy_score(y_test, test_pred)), 4),
+        "TN": int(tn),
+        "FP": int(fp),
+        "FN": int(fn),
+        "TP": int(tp),
+    }
+
+
+def huan_luyen_tat_ca_mo_hinh(
     X_train: pd.DataFrame,
     y_train: pd.Series,
     model_dir: Path,
@@ -152,97 +175,79 @@ def train_all_pipelines(
     cv_splits: int = 5,
 ) -> pd.DataFrame:
     model_dir.mkdir(parents=True, exist_ok=True)
-    specs = build_model_specs(random_state=random_state)
-    param_grids = build_param_grids()
+    danh_sach_mo_hinh = khoi_tao_danh_sach_mo_hinh(random_state=random_state)
+    luoi_tham_so = tao_luoi_sieu_tham_so()
     cv = StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=random_state)
-    feature_sets = {
-        "baseline": create_baseline_preprocessor,
-        "engineered": create_engineered_preprocessor,
+    cac_nhanh_dac_trung = {
+        "baseline": tao_bo_tien_xu_ly_co_ban,
+        "engineered": tao_bo_tien_xu_ly_nang_cao,
     }
 
-    records = []
-    for set_name, prep_factory in feature_sets.items():
-        for model_name, (tier, estimator) in specs.items():
+    ket_qua = []
+    for ten_nhanh, ham_tien_xu_ly in cac_nhanh_dac_trung.items():
+        for ten_mo_hinh, (tang, bo_phan_loai) in danh_sach_mo_hinh.items():
             t0 = time.perf_counter()
-            steps = [("preprocessor", prep_factory())]
-            if set_name == "engineered":
-                steps.append(("selector", create_l1_feature_selector(random_state=random_state)))
-            steps.append(("classifier", estimator))
-            base_pipeline = Pipeline(steps=steps)
+            cac_buoc = [("preprocessor", ham_tien_xu_ly())]
+            if ten_nhanh == "engineered":
+                cac_buoc.append(("selector", tao_bo_loc_dac_trung_l1(random_state=random_state)))
+            cac_buoc.append(("classifier", bo_phan_loai))
+            pipeline_goc = Pipeline(steps=cac_buoc)
 
             search = GridSearchCV(
-                estimator=base_pipeline,
-                param_grid=param_grids[model_name],
+                estimator=pipeline_goc,
+                param_grid=luoi_tham_so[ten_mo_hinh],
                 cv=cv,
                 scoring="roc_auc",
                 n_jobs=1,
                 refit=True,
             )
             search.fit(X_train, y_train)
-            best_pipeline = search.best_estimator_
+            mo_hinh_toi_uu = search.best_estimator_
 
             oof_prob = cross_val_predict(
-                best_pipeline,
+                mo_hinh_toi_uu,
                 X_train,
                 y_train,
                 cv=cv,
                 method="predict_proba",
                 n_jobs=1,
             )[:, 1]
-            best_thr, val_f1 = find_optimal_f1_threshold(y_train, oof_prob)
+            nguong_toi_uu, val_f1 = tim_nguong_f1_toi_uu(y_train, oof_prob)
             val_auc = float(search.best_score_)
             val_auc_std = float(search.cv_results_["std_test_score"][search.best_index_])
             val_pr_auc = float(average_precision_score(y_train, oof_prob))
 
-            train_prob = best_pipeline.predict_proba(X_train)[:, 1]
+            train_prob = mo_hinh_toi_uu.predict_proba(X_train)[:, 1]
             train_auc = float(roc_auc_score(y_train, train_prob))
 
-            elapsed = time.perf_counter() - t0
-            n_transformed = best_pipeline[:-1].transform(X_train.iloc[:2]).shape[1]
-            save_path = model_dir / f"{set_name}_{model_name}.joblib"
-            joblib.dump(best_pipeline, save_path)
+            thoi_gian_chay = time.perf_counter() - t0
+            so_dac_trung = mo_hinh_toi_uu[:-1].transform(X_train.iloc[:2]).shape[1]
+            duong_dan_luu = model_dir / f"{ten_nhanh}_{ten_mo_hinh}.joblib"
+            joblib.dump(mo_hinh_toi_uu, duong_dan_luu)
 
-            record = {
-                "feature_set": set_name,
-                "tier": tier,
-                "model": model_name,
-                "transformed_features": int(n_transformed),
+            ban_ghi = {
+                "feature_set": ten_nhanh,
+                "tier": tang,
+                "model": ten_mo_hinh,
+                "transformed_features": int(so_dac_trung),
                 "Train_AUC": round(train_auc, 4),
                 "Val_AUC": round(val_auc, 4),
                 "Val_AUC_std": round(val_auc_std, 4),
                 "Val_PR_AUC": round(val_pr_auc, 4),
                 "Val_F1": round(val_f1, 4),
-                "Threshold": round(best_thr, 2),
+                "Threshold": round(nguong_toi_uu, 2),
                 "Overfit_Gap": round(train_auc - val_auc, 4),
-                "train_time_sec": round(elapsed, 4),
-                "best_params": format_best_params(search.best_params_),
-                "artifact_path": str(save_path),
+                "train_time_sec": round(thoi_gian_chay, 4),
+                "best_params": dinh_dang_tham_so_toi_uu(search.best_params_),
+                "artifact_path": str(duong_dan_luu),
             }
-
             if X_test is not None and y_test is not None:
-                test_prob = best_pipeline.predict_proba(X_test)[:, 1]
-                test_pred = (test_prob >= best_thr).astype(int)
-                tn, fp, fn, tp = confusion_matrix(y_test, test_pred, labels=[0, 1]).ravel()
-                record.update(
-                    {
-                        "Test_AUC": round(float(roc_auc_score(y_test, test_prob)), 4),
-                        "Test_PR_AUC": round(float(average_precision_score(y_test, test_prob)), 4),
-                        "Test_F1": round(float(f1_score(y_test, test_pred, zero_division=0)), 4),
-                        "Test_Prec": round(float(precision_score(y_test, test_pred, zero_division=0)), 4),
-                        "Test_Rec": round(float(recall_score(y_test, test_pred, zero_division=0)), 4),
-                        "Test_Acc": round(float(accuracy_score(y_test, test_pred)), 4),
-                        "TN": int(tn),
-                        "FP": int(fp),
-                        "FN": int(fn),
-                        "TP": int(tp),
-                    }
-                )
-
-            records.append(record)
-    return pd.DataFrame(records)
+                ban_ghi.update(cham_diem_tap_kiem_tra(mo_hinh_toi_uu, nguong_toi_uu, X_test, y_test))
+            ket_qua.append(ban_ghi)
+    return pd.DataFrame(ket_qua)
 
 
-def run_no_ngs_ablation(
+def chay_kiem_toan_bo_ngs(
     X_train: pd.DataFrame,
     y_train: pd.Series,
     X_test: pd.DataFrame,
@@ -251,20 +256,20 @@ def run_no_ngs_ablation(
     cv_splits: int = 5,
 ) -> pd.DataFrame:
     cv = StratifiedKFold(n_splits=cv_splits, shuffle=True, random_state=random_state)
-    param_grid = {
+    luoi_lr = {
         "classifier__C": [0.03, 0.05, 0.1, 0.3, 1.0],
         "classifier__l1_ratio": [0.0, 0.5, 1.0],
     }
-    configs = [
-        ("baseline_no_ngs", create_baseline_preprocessor(include_ngs=False), False),
-        ("engineered_no_ngs", create_engineered_preprocessor(include_ngs=False), True),
+    cac_kich_ban = [
+        ("baseline_no_ngs", tao_bo_tien_xu_ly_co_ban(include_ngs=False), False),
+        ("engineered_no_ngs", tao_bo_tien_xu_ly_nang_cao(include_ngs=False), True),
     ]
-    rows = []
-    for name, prep, use_selector in configs:
-        steps = [("preprocessor", prep)]
-        if use_selector:
-            steps.append(("selector", create_l1_feature_selector(random_state=random_state)))
-        steps.append(
+    ket_qua = []
+    for ten_kich_ban, bo_tien_xu_ly, dung_loc_l1 in cac_kich_ban:
+        cac_buoc = [("preprocessor", bo_tien_xu_ly)]
+        if dung_loc_l1:
+            cac_buoc.append(("selector", tao_bo_loc_dac_trung_l1(random_state=random_state)))
+        cac_buoc.append(
             (
                 "classifier",
                 LogisticRegression(
@@ -277,25 +282,25 @@ def run_no_ngs_ablation(
             )
         )
         search = GridSearchCV(
-            estimator=Pipeline(steps=steps),
-            param_grid=param_grid,
+            estimator=Pipeline(steps=cac_buoc),
+            param_grid=luoi_lr,
             cv=cv,
             scoring="roc_auc",
             n_jobs=1,
             refit=True,
         )
         search.fit(X_train, y_train)
-        best = search.best_estimator_
+        mo_hinh_tot = search.best_estimator_
         val_auc = float(search.best_score_)
-        test_auc = float(roc_auc_score(y_test, best.predict_proba(X_test)[:, 1]))
-        n_feat = best[:-1].transform(X_train.iloc[:2]).shape[1]
-        rows.append(
+        test_auc = float(roc_auc_score(y_test, mo_hinh_tot.predict_proba(X_test)[:, 1]))
+        so_cot = mo_hinh_tot[:-1].transform(X_train.iloc[:2]).shape[1]
+        ket_qua.append(
             {
-                "ablation_set": name,
-                "selected_features": int(n_feat),
+                "ablation_set": ten_kich_ban,
+                "selected_features": int(so_cot),
                 "Val_AUC": round(val_auc, 4),
                 "Test_AUC": round(test_auc, 4),
-                "best_params": format_best_params(search.best_params_),
+                "best_params": dinh_dang_tham_so_toi_uu(search.best_params_),
             }
         )
-    return pd.DataFrame(rows)
+    return pd.DataFrame(ket_qua)
